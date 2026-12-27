@@ -1,4 +1,5 @@
 mod desktop;
+mod files;
 mod hotkey;
 mod usage;
 
@@ -182,6 +183,52 @@ fn set_hotkey(app: tauri::AppHandle, accel: Option<String>) -> Result<bool, Stri
     Ok(ok)
 }
 
+#[tauri::command]
+fn new_item(kind: String) -> Result<String, String> {
+    files::new_item(&kind)
+}
+
+#[tauri::command]
+fn rename_path(old_path: String, new_name: String) -> Result<String, String> {
+    files::rename_path(&old_path, &new_name)
+}
+
+#[tauri::command]
+fn reveal_path(path: String) -> Result<(), String> {
+    files::reveal(&path)
+}
+
+#[tauri::command]
+fn recycle_path(path: String) -> Result<(), String> {
+    files::recycle(&path)
+}
+
+/// 是否在任务栏显示（默认不显示）
+#[tauri::command]
+fn set_taskbar(window: WebviewWindow, show: bool) {
+    let _ = window.set_skip_taskbar(!show);
+}
+
+/// 当前 Windows 版本号（build，如 26100）；读不到返回 0
+#[tauri::command]
+fn get_os_build() -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::HKEY_LOCAL_MACHINE;
+        use winreg::RegKey;
+        if let Ok(k) = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        {
+            if let Ok(b) = k.get_value::<String, _>("CurrentBuildNumber") {
+                if let Ok(n) = b.trim().parse::<u32>() {
+                    return n;
+                }
+            }
+        }
+    }
+    0
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -307,7 +354,13 @@ pub fn run() {
             set_appearance,
             set_pinned,
             get_hotkey,
-            set_hotkey
+            set_hotkey,
+            new_item,
+            reveal_path,
+            recycle_path,
+            rename_path,
+            set_taskbar,
+            get_os_build
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
