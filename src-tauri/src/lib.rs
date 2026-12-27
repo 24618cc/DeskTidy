@@ -48,6 +48,60 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// 设置面板外观：圆角 + 深浅色 + 材质（none / blur / acrylic / mica）
+#[tauri::command]
+fn set_appearance(window: WebviewWindow, material: String, dark: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        // 用 DWM 自己画圆角，避免透明窗口在 CSS 圆角外露出一圈方形背景
+        if let Ok(hwnd) = window.hwnd() {
+            use windows::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            };
+            unsafe {
+                let round = DWMWCP_ROUND;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &round as *const _ as *const _,
+                    std::mem::size_of::<i32>() as u32,
+                );
+                let mode: i32 = if dark { 1 } else { 0 };
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    &mode as *const _ as *const _,
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+        }
+
+        let tint: Option<window_vibrancy::Color> = if dark {
+            Some((18, 20, 26, 160))
+        } else {
+            Some((245, 247, 250, 160))
+        };
+        match material.as_str() {
+            "mica" => {
+                let _ = window_vibrancy::clear_acrylic(&window);
+                let _ = window_vibrancy::apply_mica(&window, Some(dark));
+            }
+            "acrylic" => {
+                let _ = window_vibrancy::apply_acrylic(&window, tint);
+            }
+            "blur" => {
+                let _ = window_vibrancy::apply_blur(&window, tint);
+            }
+            _ => {
+                let _ = window_vibrancy::clear_acrylic(&window);
+                let _ = window_vibrancy::clear_mica(&window);
+                let _ = window_vibrancy::clear_blur(&window);
+            }
+        }
+    }
+}
+
 fn show_panel(window: &WebviewWindow) {
     let _ = window.show();
     let _ = window.set_focus();
@@ -190,7 +244,8 @@ pub fn run() {
             desktop_icons_visible,
             set_desktop_icons_visible,
             hide_panel,
-            quit_app
+            quit_app,
+            set_appearance
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
