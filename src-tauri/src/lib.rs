@@ -1,6 +1,9 @@
 mod desktop;
+mod hotkey;
 mod usage;
 
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -131,6 +134,54 @@ fn place_default(window: &WebviewWindow) {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Settings {
+    #[serde(default)]
+    hotkey: Option<String>,
+}
+
+fn settings_path(data_dir: &PathBuf) -> PathBuf {
+    data_dir.join("settings.json")
+}
+
+fn load_settings(data_dir: &PathBuf) -> Settings {
+    std::fs::read_to_string(settings_path(data_dir))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_settings(data_dir: &PathBuf, s: &Settings) {
+    if let Ok(text) = serde_json::to_string_pretty(s) {
+        let _ = std::fs::write(settings_path(data_dir), text);
+    }
+}
+
+#[tauri::command]
+fn set_pinned(window: WebviewWindow, pinned: bool) {
+    let _ = window.set_always_on_top(pinned);
+}
+
+#[tauri::command]
+fn get_hotkey(app: tauri::AppHandle) -> (Option<String>, bool) {
+    let _ = app;
+    (hotkey::current(), hotkey::is_active())
+}
+
+#[tauri::command]
+fn set_hotkey(app: tauri::AppHandle, accel: Option<String>) -> Result<bool, String> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let _ = std::fs::create_dir_all(&data_dir);
+    let ok = hotkey::set(&app, accel.clone())?;
+    let mut s = load_settings(&data_dir);
+    s.hotkey = if ok { accel } else { None };
+    save_settings(&data_dir, &s);
+    Ok(ok)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -139,11 +190,12 @@ pub fn run() {
                 .get_webview_window("main")
                 .expect("main window missing");
 
-            // 桌面组件形态：无边框、透明、置底、不进任务栏
+            // 面板形态：无边框、透明、不进任务栏；默认普通窗口层级（点它置前，点别的被盖住）
             let _ = window.set_decorations(false);
             let _ = window.set_shadow(false);
             let _ = window.set_skip_taskbar(true);
-            let _ = window.set_always_on_bottom(true);
+            let _ = window.set_always_on_bottom(false);
+            let _ = window.set_always_on_top(false);
             let _ = window.set_resizable(true);
             place_default(&window);
 
@@ -172,6 +224,13 @@ pub fn run() {
             );
 
             app.manage(AppState { usage });
+
+            // 全局快捷键：读上次保存的组合并注册
+            let saved = load_settings(&data_dir);
+            hotkey::start(app.handle().clone());
+            if let Some(accel) = saved.hotkey.clone() {
+                let _ = hotkey::set(app.handle(), Some(accel));
+            }
 
             // 托盘：面板常驻、可随时召唤
             let show_i = MenuItem::with_id(app, "show", "显示 / 隐藏面板", true, None::<&str>)?;
@@ -245,7 +304,10 @@ pub fn run() {
             set_desktop_icons_visible,
             hide_panel,
             quit_app,
-            set_appearance
+            set_appearance,
+            set_pinned,
+            get_hotkey,
+            set_hotkey
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

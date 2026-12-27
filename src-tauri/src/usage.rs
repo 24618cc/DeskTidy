@@ -298,6 +298,7 @@ mod win {
                         *exe_procs.entry(key.clone()).or_insert(0) += 1;
                         pid_exe.insert(pid, key.clone());
                         if prev == 0 && usage.note_launch(&key) {
+                            let _ = tauri::Emitter::emit(&app, "launched", key.clone());
                             let _ = tauri::Emitter::emit(&app, "usage-changed", ());
                         }
                     }
