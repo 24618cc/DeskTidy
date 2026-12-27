@@ -1,22 +1,11 @@
-export interface CategoryStat {
-  category: string;
-  count: number;
-  bytes: number;
-}
-
-export interface EntryItem {
-  name: string;
+export interface DesktopItem {
   path: string;
-  isDir: boolean;
-  bytes: number;
-}
-
-export interface ScanResult {
-  root: string;
-  totalFiles: number;
-  totalBytes: number;
-  totalDirs: number;
-  categories: CategoryStat[];
-  topEntries: EntryItem[];
-  elapsedMs: number;
+  name: string;
+  /** shortcut | folder | file */
+  kind: string;
+  target: string | null;
+  /** data:image/png;base64,... */
+  icon: string | null;
+  count: number;
+  last: number;
 }

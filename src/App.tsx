@@ -1,97 +1,147 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
-import type { ScanResult } from "./types";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { DesktopItem } from "./types";
 
-function human(bytes: number) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  let n = bytes;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return n.toFixed(i === 0 ? 0 : 1) + " " + units[i];
-}
+const win = getCurrentWindow();
 
 export default function App() {
-  const [scan, setScan] = useState<ScanResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [items, setItems] = useState<DesktopItem[]>([]);
+  const [iconsVisible, setIconsVisible] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const refreshTimer = useRef<number | null>(null);
 
-  async function pickAndScan() {
-    setError(null);
+  const refresh = useCallback(async () => {
     try {
-      const dir = await open({ directory: true, multiple: false, title: "选择要整理（体检）的文件夹" });
-      if (!dir || Array.isArray(dir)) return;
-      setBusy(true);
-      const res = await invoke<ScanResult>("scan_dir", { path: dir });
-      setScan(res);
+      const list = await invoke<DesktopItem[]>("list_items");
+      setItems(list);
+      setError(null);
     } catch (e) {
       setError(String(e));
     } finally {
-      setBusy(false);
+      setLoading(false);
+    }
+  }, []);
+
+  // 首次加载 + 订阅后台事件
+  useEffect(() => {
+    refresh();
+    invoke<boolean>("desktop_icons_visible").then(setIconsVisible).catch(() => {});
+    const un1 = listen("usage-changed", () => {
+      // 后台进程启动后刷新频率排序（防抖 800ms）
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = window.setTimeout(() => refresh(), 800);
+    });
+    const un2 = listen("icons-changed", () => {
+      invoke<boolean>("desktop_icons_visible").then(setIconsVisible).catch(() => {});
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") win.hide().catch(() => {});
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      un1.then((f) => f());
+      un2.then((f) => f());
+    };
+  }, [refresh]);
+
+  async function openItem(item: DesktopItem) {
+    try {
+      await invoke("open_item", { path: item.path });
+      // 本地立刻 +1 并重排，后台稍后再校准
+      setItems((prev) =>
+        [...prev]
+          .map((it) =>
+            it.path === item.path
+              ? { ...it, count: it.count + 1, last: Date.now() }
+              : it
+          )
+          .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      );
+    } catch (e) {
+      setError(String(e));
     }
   }
 
+  async function toggleIcons() {
+    const next = await invoke<boolean>("set_desktop_icons_visible", {
+      visible: !iconsVisible,
+    });
+    setIconsVisible(next);
+  }
+
+  function onHeaderMouseDown(e: React.MouseEvent) {
+    if ((e.target as HTMLElement).closest("button")) return;
+    if (e.button === 0) win.startDragging().catch(() => {});
+  }
+
+  if (error) {
+    return (
+      <div className="panel">
+        <div className="body">
+          <div className="error">出错了：{error}</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <main className="app">
-      <header className="head">
-        <h1>DeskTidy</h1>
-        <p className="sub">先看清楚，再动手 —— 原型 v0.1（只读体检，不做任何改动）</p>
+    <div className="panel">
+      <header className="head" onMouseDown={onHeaderMouseDown}>
+        <div className="title">
+          <span className="dot" />
+          DeskTidy
+          <span className="hint">拖动 · 按打开频率排序</span>
+        </div>
+        <div className="tools">
+          <button title="刷新桌面列表" onClick={refresh}>⟳</button>
+          <button title="收起到托盘（Esc）" onClick={() => win.hide()}>—</button>
+        </div>
       </header>
 
-      <button className="primary" onClick={pickAndScan} disabled={busy}>
-        {busy ? "扫描中…" : "选择一个文件夹开始体检"}
-      </button>
+      <div className="bar">
+        <button
+          className={iconsVisible ? "toggle" : "toggle on"}
+          onClick={toggleIcons}
+          title={iconsVisible ? "隐藏桌面上的所有图标" : "恢复显示桌面图标"}
+        >
+          {iconsVisible ? "隐藏桌面图标" : "恢复桌面图标"}
+        </button>
+        <span className="count">{items.length} 项</span>
+      </div>
 
-      {error && <div className="error">出错了：{error}</div>}
-
-      {scan && (
-        <section className="result">
-          <div className="cards">
-            <Card label="文件" value={scan.totalFiles.toLocaleString()} />
-            <Card label="文件夹" value={scan.totalDirs.toLocaleString()} />
-            <Card label="总大小" value={human(scan.totalBytes)} />
-            <Card label="耗时" value={scan.elapsedMs + " ms"} />
-          </div>
-
-          <h2>按类型分布</h2>
-          <ul className="bars">
-            {scan.categories.map((c) => {
-              const pct = scan.totalBytes ? (c.bytes / scan.totalBytes) * 100 : 0;
-              return (
-                <li key={c.category}>
-                  <span className="bar-label">{c.category}</span>
-                  <span className="bar-track"><span className="bar-fill" style={{ width: pct.toFixed(1) + "%" }} /></span>
-                  <span className="bar-val">{c.count} 个 · {human(c.bytes)}</span>
-                </li>
-              );
-            })}
+      <div className="body">
+        {loading ? (
+          <div className="empty">正在读取桌面…</div>
+        ) : items.length === 0 ? (
+          <div className="empty">桌面上没有项目</div>
+        ) : (
+          <ul className="grid">
+            {items.map((it) => (
+              <li key={it.path}>
+                <button
+                  className="tile"
+                  onClick={() => openItem(it)}
+                  title={it.target ? `${it.path}\n→ ${it.target}` : it.path}
+                >
+                  <span className="ico">
+                    {it.icon ? (
+                      <img src={it.icon} alt="" draggable={false} />
+                    ) : (
+                      <span className="fallback">{it.kind === "folder" ? "📁" : it.kind === "shortcut" ? "🔗" : "📄"}</span>
+                    )}
+                  </span>
+                  <span className="name">{it.name}</span>
+                  {it.count > 0 && <span className="badge">{it.count}</span>}
+                </button>
+              </li>
+            ))}
           </ul>
-
-          <h2>最占地方的条目（Top 10）</h2>
-          <table className="tbl">
-            <tbody>
-              {scan.topEntries.map((e) => (
-                <tr key={e.path}>
-                  <td className="name">{e.isDir ? "📁 " : "📄 "}{e.name}</td>
-                  <td className="size">{human(e.bytes)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
-    </main>
-  );
-}
-
-function Card({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="card">
-      <div className="card-val">{value}</div>
-      <div className="card-label">{label}</div>
+        )}
+      </div>
     </div>
   );
 }
