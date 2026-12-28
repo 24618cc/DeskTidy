@@ -2,7 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// 进程监听轮询间隔（毫秒），由性能模式设置改写
+pub static POLL_MS: AtomicU64 = AtomicU64::new(3000);
+
+pub fn set_poll_ms(ms: u64) {
+    POLL_MS.store(ms.max(500), Ordering::Relaxed);
+}
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 某项的累计次数与最后一次时间戳（毫秒）
@@ -249,7 +257,7 @@ mod win {
 
     /// 低频轮询（默认 3 秒）对比运行中 exe 的集合：只有某 exe 从「未运行」变成「运行中」才算一次启动。
     /// 只对新出现的 PID 查一次映像路径并缓存，CPU 开销极小；多进程程序（QQ/Chrome）不会重复计数。
-    pub fn watch_launches(usage: Arc<Usage>, app: tauri::AppHandle, tick: Duration) {
+    pub fn watch_launches(usage: Arc<Usage>, app: tauri::AppHandle) {
         std::thread::spawn(move || {
             let own = std::process::id();
             let mut pid_exe: HashMap<u32, String> = HashMap::new();
@@ -269,7 +277,8 @@ mod win {
             }
 
             loop {
-                std::thread::sleep(tick);
+                let ms = POLL_MS.load(Ordering::Relaxed).max(500);
+                std::thread::sleep(Duration::from_millis(ms));
                 let now_pids = snapshot_pids();
 
                 // 清掉已退出的

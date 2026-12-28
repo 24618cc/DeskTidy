@@ -6,13 +6,16 @@ import type { DesktopItem } from "./types";
 import { makeT, type Lang } from "./i18n";
 
 const win = getCurrentWindow();
-const APP_VERSION = "0.6.1";
-const REPO_URL = "https://github.com/24618cc/DeskTidy";
 
 type SortKey = "freq" | "az" | "za" | "recent";
 type Theme = "dark" | "light" | "system";
-type SettingsTab = "general" | "appearance" | "interaction" | "about";
+type SettingsTab = "general" | "appearance" | "interaction";
 type CapsuleMode = "off" | "hover" | "click";
+type PowerMode = "low" | "balanced" | "high";
+type Corners = "standard" | "small" | "square";
+type Density = "standard" | "compact";
+type Anim = "fade" | "none";
+type Layer = "dynamic" | "top" | "bottom";
 
 const SORTS: { key: SortKey; label: "sort.freq" | "sort.az" | "sort.za" | "sort.recent"; tip: "sort.freq.tip" | "sort.az.tip" | "sort.za.tip" | "sort.recent.tip" }[] = [
   { key: "freq", label: "sort.freq", tip: "sort.freq.tip" },
@@ -33,11 +36,38 @@ const CAPSULES: { key: CapsuleMode; label: "capsule.off" | "capsule.hover" | "ca
   { key: "click", label: "capsule.click" },
 ];
 
+const POWERS: { key: PowerMode; label: "power.low" | "power.balanced" | "power.high" }[] = [
+  { key: "low", label: "power.low" },
+  { key: "balanced", label: "power.balanced" },
+  { key: "high", label: "power.high" },
+];
+
+const CORNERS: { key: Corners; label: "corners.standard" | "corners.small" | "corners.square" }[] = [
+  { key: "standard", label: "corners.standard" },
+  { key: "small", label: "corners.small" },
+  { key: "square", label: "corners.square" },
+];
+
+const DENSITIES: { key: Density; label: "density.standard" | "density.compact" }[] = [
+  { key: "standard", label: "density.standard" },
+  { key: "compact", label: "density.compact" },
+];
+
+const ANIMS: { key: Anim; label: "anim.fade" | "anim.none" }[] = [
+  { key: "fade", label: "anim.fade" },
+  { key: "none", label: "anim.none" },
+];
+
+const LAYERS: { key: Layer; label: "layer.dynamic" | "layer.top" | "layer.bottom" }[] = [
+  { key: "dynamic", label: "layer.dynamic" },
+  { key: "top", label: "layer.top" },
+  { key: "bottom", label: "layer.bottom" },
+];
+
 const TABS: { key: SettingsTab; icon: string; label: "nav.general" | "nav.appearance" | "nav.interaction" | "nav.about" }[] = [
   { key: "general", icon: "🏠", label: "nav.general" },
   { key: "appearance", icon: "🎨", label: "nav.appearance" },
   { key: "interaction", icon: "🪟", label: "nav.interaction" },
-  { key: "about", icon: "ℹ", label: "nav.about" },
 ];
 
 const GUIDE_KEYS = [
@@ -97,6 +127,16 @@ export default function App() {
   const [showBadge, setShowBadge] = useState(() => load<string>("dt.badge", "0") === "1");
   const [taskbar, setTaskbar] = useState(() => load<string>("dt.taskbar", "0") === "1");
   const [capsuleMode, setCapsuleMode] = useState<CapsuleMode>(() => load<string>("dt.capsule", "off") as CapsuleMode);
+  const [autostart, setAutostart] = useState(false);
+  const [silent, setSilent] = useState(() => load<string>("dt.silent", "0") === "1");
+  const [power, setPower] = useState<PowerMode>(() => load<string>("dt.power", "balanced") as PowerMode);
+  const [corners, setCorners] = useState<Corners>(() => load<string>("dt.corners", "standard") as Corners);
+  const [density, setDensity] = useState<Density>(() => load<string>("dt.density", "standard") as Density);
+  const [anim, setAnim] = useState<Anim>(() => load<string>("dt.anim", "fade") as Anim);
+  const [layer, setLayer] = useState<Layer>(() => load<string>("dt.layer", "dynamic") as Layer);
+  const [snap, setSnap] = useState(() => load<string>("dt.snap", "1") === "1");
+  const [showButtons, setShowButtons] = useState(() => load<string>("dt.buttons", "1") === "1");
+  const [monitors, setMonitors] = useState(1);
   const [capsuleExpanded, setCapsuleExpanded] = useState(() => load<string>("dt.capsule", "off") === "off");
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true
@@ -106,7 +146,7 @@ export default function App() {
   const [tab, setTab] = useState<SettingsTab>("general");
   const [editing, setEditing] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
-  const [pinned, setPinned] = useState(false);
+  const pinned = layer === "top";
   const [hotkey, setHotkey] = useState<string | null>(null);
   const [hotkeyActive, setHotkeyActive] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -122,6 +162,8 @@ export default function App() {
   const capDown = useRef<{ x: number; y: number } | null>(null);
   const capMoved = useRef(false);
   const lastExpandRef = useRef(0);
+  const snapRef = useRef(true);
+  snapRef.current = snap;
   const refreshTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -164,8 +206,19 @@ export default function App() {
         setHotkeyActive(active);
       })
       .catch(() => {});
+    invoke<boolean>("get_autostart").then(setAutostart).catch(() => {});
+    invoke<boolean>("get_silent").then((v) => { setSilent(v); localStorage.setItem("dt.silent", v ? "1" : "0"); }).catch(() => {});
+    invoke<string>("get_power_mode").then((v) => setPower(v as PowerMode)).catch(() => {});
+    invoke<number>("monitor_count").then(setMonitors).catch(() => {});
     if (!localStorage.getItem("dt.guideDone")) setGuide(0);
 
+    let moveTimer: number | undefined;
+    const unMove = win.onMoved(() => {
+      window.clearTimeout(moveTimer);
+      moveTimer = window.setTimeout(() => {
+        if (snapRef.current) invoke("snap_window").catch(() => {});
+      }, 280);
+    });
     const un1 = listen("usage-changed", () => {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       refreshTimer.current = window.setTimeout(() => refresh(), 800);
@@ -189,6 +242,8 @@ export default function App() {
     mq?.addEventListener("change", onScheme);
     return () => {
       mq?.removeEventListener("change", onScheme);
+      window.clearTimeout(moveTimer);
+      unMove.then((f) => f());
       un1.then((f) => f());
       un2.then((f) => f());
       un3.then((f) => f());
@@ -216,6 +271,43 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("dt.badge", showBadge ? "1" : "0");
   }, [showBadge]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.silent", silent ? "1" : "0");
+    invoke("set_silent", { silent }).catch(() => {});
+  }, [silent]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.power", power);
+    invoke("set_power_mode", { mode: power }).catch(() => {});
+  }, [power]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.layer", layer);
+    invoke("set_layer", { mode: layer }).catch(() => {});
+  }, [layer]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.corners", corners);
+    document.documentElement.style.setProperty("--radius", corners === "small" ? "4px" : corners === "square" ? "0px" : "8px");
+    invoke("set_corners", { kind: corners }).catch(() => {});
+  }, [corners]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.density", density);
+  }, [density]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.anim", anim);
+  }, [anim]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.snap", snap ? "1" : "0");
+  }, [snap]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.buttons", showButtons ? "1" : "0");
+  }, [showButtons]);
 
   useEffect(() => {
     localStorage.setItem("dt.taskbar", taskbar ? "1" : "0");
@@ -440,10 +532,8 @@ export default function App() {
     setIconsVisible(next);
   }
 
-  async function togglePin() {
-    const next = !pinned;
-    setPinned(next);
-    await invoke("set_pinned", { pinned: next }).catch(() => {});
+  function togglePin() {
+    setLayer(pinned ? "dynamic" : "top");
   }
 
   async function clearHotkey() {
@@ -556,6 +646,7 @@ export default function App() {
           <span className="dot" />
           <span className="app-name">{appName || "DeskTidy"}</span>
         </div>
+        {showButtons && (
         <div className="tools">
           {capsuleMode !== "off" && capsuleExpanded && (
             <button title={t("title.capsuleCollapse")} onClick={() => setCapsuleExpanded(false)}>
@@ -579,6 +670,7 @@ export default function App() {
           <button title={t("title.refresh")} onClick={() => refresh()}>⟳</button>
           <button title={t("title.hide")} onClick={() => win.hide()}>—</button>
         </div>
+        )}
       </header>
 
       {settingsOpen ? (
@@ -622,6 +714,44 @@ export default function App() {
                   <span className="set-tip">{t("general.language.desc")}</span>
                 </div>
                 <div className="set-row">
+                  <span className="set-label">{t("general.power")}</span>
+                  <div className="set-pills">
+                    {POWERS.map((p) => (
+                      <button key={p.key} className={power === p.key ? "sort on" : "sort"} onClick={() => setPower(p.key)}>
+                        {t(p.label)}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="set-tip">{t("general.power.desc")}</span>
+                </div>
+                <div className="set-row">
+                  <label className="switch-row">
+                    <input
+                      type="checkbox"
+                      className="switch-input"
+                      checked={autostart}
+                      onChange={async (e) => {
+                        const want = e.target.checked;
+                        try {
+                          const now = await invoke<boolean>("set_autostart", { enabled: want });
+                          setAutostart(now);
+                        } catch (err) {
+                          showToast(String(err));
+                        }
+                      }}
+                    />
+                    <span className="switch" aria-hidden="true" />
+                    <span className="switch-text">{t("general.autostart")}</span>
+                  </label>
+                  <span className="set-tip">{t("general.autostart.desc")}</span>
+                  <label className="switch-row">
+                    <input type="checkbox" className="switch-input" checked={silent} onChange={(e) => setSilent(e.target.checked)} />
+                    <span className="switch" aria-hidden="true" />
+                    <span className="switch-text">{t("general.silent")}</span>
+                  </label>
+                  <span className="set-tip">{t("general.silent.desc")}</span>
+                </div>
+                <div className="set-row">
                   <button
                     className="sort"
                     onClick={() => {
@@ -647,6 +777,37 @@ export default function App() {
                         onClick={() => setTheme(th.key)}
                       >
                         {t(th.label)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="set-row">
+                  <span className="set-label">{t("appearance.corners")}</span>
+                  <div className="set-pills">
+                    {CORNERS.map((c) => (
+                      <button key={c.key} className={corners === c.key ? "sort on" : "sort"} onClick={() => setCorners(c.key)}>
+                        {t(c.label)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="set-row">
+                  <span className="set-label">{t("appearance.density")}</span>
+                  <div className="set-pills">
+                    {DENSITIES.map((d) => (
+                      <button key={d.key} className={density === d.key ? "sort on" : "sort"} onClick={() => setDensity(d.key)}>
+                        {t(d.label)}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="set-tip">{t("appearance.density.desc")}</span>
+                </div>
+                <div className="set-row">
+                  <span className="set-label">{t("appearance.anim")}</span>
+                  <div className="set-pills">
+                    {ANIMS.map((a) => (
+                      <button key={a.key} className={anim === a.key ? "sort on" : "sort"} onClick={() => setAnim(a.key)}>
+                        {t(a.label)}
                       </button>
                     ))}
                   </div>
@@ -698,6 +859,18 @@ export default function App() {
                 </div>
 
                 <div className="set-row">
+                  <span className="set-label">{t("interaction.layer")}</span>
+                  <div className="set-pills">
+                    {LAYERS.map((l) => (
+                      <button key={l.key} className={layer === l.key ? "sort on" : "sort"} onClick={() => setLayer(l.key)}>
+                        {t(l.label)}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="set-tip">{t("interaction.layer.desc")}</span>
+                </div>
+
+                <div className="set-row">
                   <span className="set-label">{t("interaction.desktop")}</span>
                   <label className="switch-row">
                     <input
@@ -719,6 +892,16 @@ export default function App() {
                     <span className="switch" aria-hidden="true" />
                     <span className="switch-text">{t("interaction.taskbar")}</span>
                   </label>
+                  <label className="switch-row">
+                    <input type="checkbox" className="switch-input" checked={snap} onChange={(e) => setSnap(e.target.checked)} />
+                    <span className="switch" aria-hidden="true" />
+                    <span className="switch-text">{t("interaction.snap")}</span>
+                  </label>
+                  <label className="switch-row">
+                    <input type="checkbox" className="switch-input" checked={showButtons} onChange={(e) => setShowButtons(e.target.checked)} />
+                    <span className="switch" aria-hidden="true" />
+                    <span className="switch-text">{t("interaction.buttons")}</span>
+                  </label>
                 </div>
 
                 <div className="set-row">
@@ -736,30 +919,26 @@ export default function App() {
                   </div>
                   <span className="set-tip">{t("interaction.capsule.desc")}</span>
                 </div>
+
+                <div className="set-row">
+                  <span className="set-label">{t("interaction.monitor")}</span>
+                  {monitors < 2 ? (
+                    <span className="set-tip">{t("monitor.single")}</span>
+                  ) : (
+                    <div className="hotkey-row">
+                      <span className="hotkey-value">{t("monitor.count", { n: monitors })}</span>
+                      <button
+                        className="sort"
+                        onClick={() => invoke("move_to_next_monitor").catch(() => {})}
+                      >
+                        {t("monitor.btn")}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
-            {tab === "about" && (
-              <>
-                <div className="set-row">
-                  <span className="set-label">{t("about.version")}</span>
-                  <span className="about-value">DeskTidy v{APP_VERSION}</span>
-                </div>
-                <span className="set-tip">{t("about.tagline")}</span>
-                <div className="set-row">
-                  <span className="set-label">{t("about.repo")}</span>
-                  <span className="about-value about-url">{REPO_URL}</span>
-                  <div>
-                    <button
-                      className="sort"
-                      onClick={() => invoke("open_external", { url: REPO_URL }).catch(() => {})}
-                    >
-                      {t("about.repoOpen")}
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
           </div>
         </div>
       ) : (
