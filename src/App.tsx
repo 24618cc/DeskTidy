@@ -3,39 +3,57 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { DesktopItem } from "./types";
+import { makeT, type Lang } from "./i18n";
 
 const win = getCurrentWindow();
+const APP_VERSION = "0.5.0";
+const REPO_URL = "https://github.com/24618cc/DeskTidy";
 
 type SortKey = "freq" | "az" | "za" | "recent";
 type Material = "none" | "blur" | "acrylic" | "mica";
 type Theme = "dark" | "light" | "system";
+type SettingsTab = "general" | "appearance" | "interaction" | "about";
+type CapsuleMode = "off" | "hover" | "click";
 
-const SORTS: { key: SortKey; label: string; title: string }[] = [
-  { key: "freq", label: "频率", title: "按打开次数：多 → 少" },
-  { key: "az", label: "A-Z", title: "按字母正序" },
-  { key: "za", label: "Z-A", title: "按字母倒序" },
-  { key: "recent", label: "最近", title: "本次运行后打开过的：最近在前" },
+const SORTS: { key: SortKey; label: "sort.freq" | "sort.az" | "sort.za" | "sort.recent"; tip: "sort.freq.tip" | "sort.az.tip" | "sort.za.tip" | "sort.recent.tip" }[] = [
+  { key: "freq", label: "sort.freq", tip: "sort.freq.tip" },
+  { key: "az", label: "sort.az", tip: "sort.az.tip" },
+  { key: "za", label: "sort.za", tip: "sort.za.tip" },
+  { key: "recent", label: "sort.recent", tip: "sort.recent.tip" },
 ];
 
-const MATERIALS: { key: Material; label: string }[] = [
-  { key: "mica", label: "云母 Mica" },
-  { key: "acrylic", label: "亚克力 Acrylic" },
-  { key: "blur", label: "模糊 Blur" },
-  { key: "none", label: "无（纯色）" },
+const MATERIALS: { key: Material; label: "mat.mica" | "mat.acrylic" | "mat.blur" | "mat.none" }[] = [
+  { key: "mica", label: "mat.mica" },
+  { key: "acrylic", label: "mat.acrylic" },
+  { key: "blur", label: "mat.blur" },
+  { key: "none", label: "mat.none" },
 ];
 
-const THEMES: { key: Theme; label: string }[] = [
-  { key: "dark", label: "深色" },
-  { key: "light", label: "浅色" },
-  { key: "system", label: "跟随系统" },
+const THEMES: { key: Theme; label: "theme.dark" | "theme.light" | "theme.system" }[] = [
+  { key: "dark", label: "theme.dark" },
+  { key: "light", label: "theme.light" },
+  { key: "system", label: "theme.system" },
 ];
 
-const GUIDE: { title: string; body: string }[] = [
-  { title: "你的桌面收纳面板", body: "桌面上的快捷方式、文件、文件夹都会以图标网格出现在这里。拖标题栏可以移动面板。" },
-  { title: "单击打开 · 自动记次数", body: "单击图标即打开，面板会自动统计每个程序被打开的次数。切到「频率」排序即可按常用程度排列；鼠标悬停能看到已打开多少次。" },
-  { title: "右键菜单", body: "右键图标：重命名（也可以鼠标悬停后按 F2）、打开所在位置、删除到回收站。右键空白处：新建文件夹、文本文档、Word 文档、Excel 表格。" },
-  { title: "置顶与设置", body: "右上角 📌 可以把面板钉在最上层；⚙ 设置里能改名称、材质、颜色主题、任务栏显示、隐藏桌面图标、全局快捷键。这个指引以后可在设置里重新查看。" },
+const CAPSULES: { key: CapsuleMode; label: "capsule.off" | "capsule.hover" | "capsule.click" }[] = [
+  { key: "off", label: "capsule.off" },
+  { key: "hover", label: "capsule.hover" },
+  { key: "click", label: "capsule.click" },
 ];
+
+const TABS: { key: SettingsTab; icon: string; label: "nav.general" | "nav.appearance" | "nav.interaction" | "nav.about" }[] = [
+  { key: "general", icon: "🏠", label: "nav.general" },
+  { key: "appearance", icon: "🎨", label: "nav.appearance" },
+  { key: "interaction", icon: "🪟", label: "nav.interaction" },
+  { key: "about", icon: "ℹ", label: "nav.about" },
+];
+
+const GUIDE_KEYS = [
+  ["guide.0.title", "guide.0.body"],
+  ["guide.1.title", "guide.1.body"],
+  ["guide.2.title", "guide.2.body"],
+  ["guide.3.title", "guide.3.body"],
+] as const;
 
 // ---- 本地持久化（WebView 的 localStorage）----
 function load<T extends string>(key: string, fallback: T): T {
@@ -81,16 +99,20 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("freq");
+  const [lang, setLang] = useState<Lang>(() => load<string>("dt.lang", "zh") as Lang);
   const [appName, setAppName] = useState<string>(() => load<string>("dt.name", "DeskTidy"));
   const [material, setMaterial] = useState<Material>(() => load<Material>("dt.material", "acrylic"));
   const [theme, setTheme] = useState<Theme>(() => load<Theme>("dt.theme", "dark"));
   const [showBadge, setShowBadge] = useState(() => load<string>("dt.badge", "0") === "1");
   const [taskbar, setTaskbar] = useState(() => load<string>("dt.taskbar", "0") === "1");
+  const [capsuleMode, setCapsuleMode] = useState<CapsuleMode>(() => load<string>("dt.capsule", "off") as CapsuleMode);
+  const [capsuleExpanded, setCapsuleExpanded] = useState(() => load<string>("dt.capsule", "off") === "off");
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true
   );
   const [aliases, setAliases] = useState<Record<string, string>>(loadAliases);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tab, setTab] = useState<SettingsTab>("general");
   const [editing, setEditing] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [pinned, setPinned] = useState(false);
@@ -117,6 +139,8 @@ export default function App() {
   itemsRef.current = items;
   const dark = theme === "system" ? systemDark : theme === "dark";
   const micaOk = osBuild === null || osBuild >= 22000;
+  const capsuleCollapsed = capsuleMode !== "off" && !capsuleExpanded;
+  const t = makeT(lang);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -169,23 +193,21 @@ export default function App() {
         return next;
       });
     });
-    // 拖动/缩放期间临时铺不透明底，避免半透明材质闪出壁纸
-    let resizeTimer: number | undefined;
+    // 只有「拖动窗口 / 拖动改变大小」时才临时铺不透明底（避免浅色/深色材质在重绘瞬间闪壁纸）
+    // 普通点击不再触发，否则深色 + 亚克力等材质每次点空白都会闪一下纯色
+    let opaqueTimer: number | undefined;
     const opaqueFor = (ms: number) => {
       document.documentElement.classList.add("opaque");
-      window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => document.documentElement.classList.remove("opaque"), ms);
+      window.clearTimeout(opaqueTimer);
+      opaqueTimer = window.setTimeout(() => document.documentElement.classList.remove("opaque"), ms);
     };
-    const un4 = win.onResized(() => opaqueFor(240));
-    const un5 = win.onMoved(() => opaqueFor(240));
-    const onMouseUp = () => opaqueFor(200);
-    window.addEventListener("mouseup", onMouseUp);
+    const un4 = win.onResized(() => opaqueFor(220));
+    const un5 = win.onMoved(() => opaqueFor(220));
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onScheme = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     mq?.addEventListener("change", onScheme);
     return () => {
       mq?.removeEventListener("change", onScheme);
-      window.removeEventListener("mouseup", onMouseUp);
       un1.then((f) => f());
       un2.then((f) => f());
       un3.then((f) => f());
@@ -198,6 +220,10 @@ export default function App() {
     document.title = appName || "DeskTidy";
     localStorage.setItem("dt.name", appName);
   }, [appName]);
+
+  useEffect(() => {
+    localStorage.setItem("dt.lang", lang);
+  }, [lang]);
 
   useEffect(() => {
     localStorage.setItem("dt.theme", theme);
@@ -218,6 +244,13 @@ export default function App() {
     invoke("set_taskbar", { show: taskbar }).catch(() => {});
   }, [taskbar]);
 
+  // 胶囊模式：收起/展开时改窗口尺寸 + 根元素 class
+  useEffect(() => {
+    localStorage.setItem("dt.capsule", capsuleMode);
+    document.documentElement.classList.toggle("capsule", capsuleCollapsed);
+    invoke("set_capsule_size", { capsule: capsuleCollapsed }).catch(() => {});
+  }, [capsuleMode, capsuleCollapsed]);
+
   // 快捷键录制
   useEffect(() => {
     if (!recording) return;
@@ -232,11 +265,11 @@ export default function App() {
       const accel = accelFromEvent(e);
       if (accel === "") return;
       if (accel === null) {
-        setHotkeyMsg("这个键不支持，换一个");
+        setHotkeyMsg(t("interaction.hotkey.unsupported"));
         return;
       }
       if (!/[+]/.test(accel) && !/^F\d+$/.test(accel)) {
-        setHotkeyMsg("单按普通键容易误触，请加 Ctrl / Alt / Shift");
+        setHotkeyMsg(t("interaction.hotkey.modOnly"));
         return;
       }
       setRecording(false);
@@ -246,18 +279,19 @@ export default function App() {
           if (ok) {
             setHotkey(accel);
             setHotkeyActive(true);
-            setHotkeyMsg(`已设为 ${accel}`);
+            setHotkeyMsg(t("interaction.hotkey.ok", { accel }));
           } else {
             setHotkey(null);
             setHotkeyActive(false);
-            setHotkeyMsg(`${accel} 注册失败，可能被其他软件占用`);
+            setHotkeyMsg(t("interaction.hotkey.fail", { accel }));
           }
         })
         .catch((err) => setHotkeyMsg(String(err)));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [recording]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording, lang]);
 
   // Esc / F2
   useEffect(() => {
@@ -289,6 +323,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, editing, settingsOpen, recording, ctxMenu, hoverPath, guide, pendingDelete]);
 
   const displayName = useCallback(
@@ -311,8 +346,8 @@ export default function App() {
           if (displayName(it).toLowerCase().includes(q)) return true;
           if (it.name.toLowerCase().includes(q)) return true;
           if (it.kind === "shortcut") {
-            const t = (it.target ?? "").toLowerCase();
-            const file = t.split(/[\\/]/).pop() ?? "";
+            const tg = (it.target ?? "").toLowerCase();
+            const file = tg.split(/[\\/]/).pop() ?? "";
             if (file.includes(q)) return true;
           }
           return false;
@@ -404,8 +439,9 @@ export default function App() {
   }
 
   async function toggleIcons() {
+    // 传入「取反后的目标状态」：后端返回改完之后的实际可见性
     const next = await invoke<boolean>("set_desktop_icons_visible", {
-      visible: iconsVisible,
+      visible: !iconsVisible,
     });
     setIconsVisible(next);
   }
@@ -420,7 +456,7 @@ export default function App() {
     await invoke<boolean>("set_hotkey", { accel: null }).catch(() => {});
     setHotkey(null);
     setHotkeyActive(false);
-    setHotkeyMsg("已清除快捷键");
+    setHotkeyMsg(t("interaction.hotkey.cleared"));
   }
 
   async function createNew(kind: string) {
@@ -443,7 +479,7 @@ export default function App() {
     try {
       await invoke("recycle_path", { path: it.path });
       await refresh();
-      showToast("已移到回收站");
+      showToast(t("toast.recycled"));
     } catch (e) {
       showToast(String(e));
     }
@@ -457,24 +493,59 @@ export default function App() {
   function onHeaderMouseDown(e: React.MouseEvent) {
     if ((e.target as HTMLElement).closest("button")) return;
     if (e.button === 0) {
-      // 拖动期间直接铺不透明底，避免半透明材质闪出壁纸
-      document.documentElement.classList.add("opaque");
       win.startDragging().catch(() => {});
     }
+  }
+
+  // 胶囊模式交互
+  function onPanelEnter() {
+    if (capsuleMode === "hover" && !capsuleExpanded) setCapsuleExpanded(true);
+  }
+  function onPanelLeave() {
+    if (capsuleMode === "hover" && capsuleExpanded) setCapsuleExpanded(false);
+  }
+  function pickCapsule(m: CapsuleMode) {
+    setCapsuleMode(m);
+    setCapsuleExpanded(m === "off");
   }
 
   if (error) {
     return (
       <div className={`panel ${dark ? "theme-dark" : "theme-light"} mat-${material}`}>
         <div className="body">
-          <div className="error">出错了：{error}</div>
+          <div className="error">{t("error.prefix")}{error}</div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className={`panel ${dark ? "theme-dark" : "theme-light"} mat-${material}`}>
+    <div
+      className={`panel ${dark ? "theme-dark" : "theme-light"} mat-${material}`}
+      onMouseEnter={onPanelEnter}
+      onMouseLeave={onPanelLeave}
+    >
+      {/* 胶囊条：只在胶囊收起时显示 */}
+      <div
+        className="capsule-bar"
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          if (e.button === 0) win.startDragging().catch(() => {});
+        }}
+        onClick={() => {
+          if (capsuleMode === "click") setCapsuleExpanded((v) => !v);
+          else if (capsuleMode === "hover") setCapsuleExpanded(true);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setCapsuleExpanded(true);
+        }}
+      >
+        <span className="dot" />
+        <span className="capsule-name">{appName || "DeskTidy"}</span>
+        <span className="capsule-count">{t("count.items", { n: items.length })}</span>
+      </div>
+
       <header className="head" onMouseDown={onHeaderMouseDown}>
         <div className="title">
           <span className="dot" />
@@ -482,123 +553,219 @@ export default function App() {
         </div>
         <div className="tools">
           <button
-            title={pinned ? "取消置顶" : "钉在顶层"}
+            title={pinned ? t("title.pinned") : t("title.unpinned")}
             className={pinned ? "pin active" : "pin"}
             onClick={togglePin}
           >
             📌
           </button>
           <button
-            title="设置"
+            title={t("title.settings")}
             className={settingsOpen ? "active" : ""}
             onClick={() => setSettingsOpen((v) => !v)}
           >
             ⚙
           </button>
-          <button title="刷新" onClick={() => refresh()}>⟳</button>
-          <button title="收起" onClick={() => win.hide()}>—</button>
+          <button title={t("title.refresh")} onClick={() => refresh()}>⟳</button>
+          <button title={t("title.hide")} onClick={() => win.hide()}>—</button>
         </div>
       </header>
 
       {settingsOpen ? (
         <div className="settings">
-          <label className="set-row">
-            <span className="set-label">面板名称</span>
-            <input
-              className="set-input"
-              value={appName}
-              maxLength={20}
-              placeholder="DeskTidy"
-              onChange={(e) => setAppName(e.target.value)}
-            />
-          </label>
-
-          <div className="set-row">
-            <span className="set-label">材质{micaOk ? "" : "（此系统不支持云母）"}</span>
-            <div className="set-pills">
-              {MATERIALS.filter((m) => m.key !== "mica" || micaOk).map((m) => (
-                <button
-                  key={m.key}
-                  className={material === m.key ? "sort on" : "sort"}
-                  onClick={() => setMaterial(m.key)}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="set-row">
-            <span className="set-label">颜色主题</span>
-            <div className="set-pills">
-              {THEMES.map((t) => (
-                <button
-                  key={t.key}
-                  className={theme === t.key ? "sort on" : "sort"}
-                  onClick={() => setTheme(t.key)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="set-row">
-            <span className="set-label">显示</span>
-            <label className="switch-row">
-              <input type="checkbox" className="switch-input" checked={!iconsVisible} onChange={toggleIcons} />
-              <span className="switch" aria-hidden="true" />
-              <span className="switch-text">隐藏桌面图标</span>
-            </label>
-            <label className="switch-row">
-              <input type="checkbox" className="switch-input" checked={taskbar} onChange={(e) => setTaskbar(e.target.checked)} />
-              <span className="switch" aria-hidden="true" />
-              <span className="switch-text">显示在任务栏</span>
-            </label>
-            <label className="switch-row">
-              <input type="checkbox" className="switch-input" checked={showBadge} onChange={(e) => setShowBadge(e.target.checked)} />
-              <span className="switch" aria-hidden="true" />
-              <span className="switch-text">显示打开次数角标</span>
-            </label>
-          </div>
-
-          <div className="set-row">
-            <span className="set-label">全局快捷键（显示/隐藏面板）</span>
-            <div className="hotkey-row">
-              <span className="hotkey-value">
-                {recording ? "请按下组合键…（Esc 取消）" : hotkey ? hotkey : "未设置"}
-              </span>
+          <nav className="set-nav">
+            {TABS.map((tb) => (
               <button
-                className={recording ? "sort on" : "sort"}
-                onClick={() => {
-                  setHotkeyMsg(null);
-                  setRecording(true);
-                }}
+                key={tb.key}
+                className={"set-nav-item" + (tab === tb.key ? " on" : "")}
+                onClick={() => setTab(tb.key)}
               >
-                录制
+                <span className="nav-ico">{tb.icon}</span>
+                <span className="nav-text">{t(tb.label)}</span>
               </button>
-              {hotkey && (
-                <button className="sort" onClick={clearHotkey}>
-                  清除
-                </button>
-              )}
-            </div>
-            {hotkey && !hotkeyActive && !recording && (
-              <span className="set-warn">注册失败：可能被占用，换一个组合</span>
-            )}
-            {hotkeyMsg && <span className="set-tip">{hotkeyMsg}</span>}
-          </div>
+            ))}
+          </nav>
 
-          <div className="set-row">
-            <button
-              className="sort"
-              onClick={() => {
-                setSettingsOpen(false);
-                setGuide(0);
-              }}
-            >
-              重新查看新手指引
-            </button>
+          <div className="set-content">
+            {tab === "general" && (
+              <>
+                <div className="set-row">
+                  <span className="set-label">{t("general.name")}</span>
+                  <input
+                    className="set-input"
+                    value={appName}
+                    maxLength={20}
+                    placeholder="DeskTidy"
+                    onChange={(e) => setAppName(e.target.value)}
+                  />
+                </div>
+                <div className="set-row">
+                  <span className="set-label">{t("general.language")}</span>
+                  <div className="set-pills">
+                    <button className={lang === "zh" ? "sort on" : "sort"} onClick={() => setLang("zh")}>
+                      简体中文
+                    </button>
+                    <button className={lang === "en" ? "sort on" : "sort"} onClick={() => setLang("en")}>
+                      English
+                    </button>
+                  </div>
+                  <span className="set-tip">{t("general.language.desc")}</span>
+                </div>
+                <div className="set-row">
+                  <button
+                    className="sort"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setGuide(0);
+                    }}
+                  >
+                    {t("general.guide")}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {tab === "appearance" && (
+              <>
+                <div className="set-row">
+                  <span className="set-label">
+                    {micaOk ? t("appearance.material") : t("appearance.material.micaOff")}
+                  </span>
+                  <div className="set-pills">
+                    {MATERIALS.filter((m) => m.key !== "mica" || micaOk).map((m) => (
+                      <button
+                        key={m.key}
+                        className={material === m.key ? "sort on" : "sort"}
+                        onClick={() => setMaterial(m.key)}
+                      >
+                        {t(m.label)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="set-row">
+                  <span className="set-label">{t("appearance.theme")}</span>
+                  <div className="set-pills">
+                    {THEMES.map((th) => (
+                      <button
+                        key={th.key}
+                        className={theme === th.key ? "sort on" : "sort"}
+                        onClick={() => setTheme(th.key)}
+                      >
+                        {t(th.label)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="set-row">
+                  <span className="set-label">{t("appearance.display")}</span>
+                  <label className="switch-row">
+                    <input
+                      type="checkbox"
+                      className="switch-input"
+                      checked={showBadge}
+                      onChange={(e) => setShowBadge(e.target.checked)}
+                    />
+                    <span className="switch" aria-hidden="true" />
+                    <span className="switch-text">{t("appearance.badge")}</span>
+                  </label>
+                </div>
+                <p className="set-tip">{t("appearance.tip")}</p>
+              </>
+            )}
+
+            {tab === "interaction" && (
+              <>
+                <div className="set-row">
+                  <span className="set-label">{t("interaction.hotkey")}</span>
+                  <div className="hotkey-row">
+                    <span className="hotkey-value">
+                      {recording ? t("interaction.hotkey.recording") : hotkey ? hotkey : t("interaction.hotkey.unset")}
+                    </span>
+                    <button
+                      className={recording ? "sort on" : "sort"}
+                      onClick={() => {
+                        setHotkeyMsg(null);
+                        setRecording(true);
+                      }}
+                    >
+                      {t("interaction.hotkey.record")}
+                    </button>
+                    {hotkey && (
+                      <button className="sort" onClick={clearHotkey}>
+                        {t("interaction.hotkey.clear")}
+                      </button>
+                    )}
+                  </div>
+                  {hotkey && !hotkeyActive && !recording && (
+                    <span className="set-warn">{t("interaction.hotkey.inactive")}</span>
+                  )}
+                  {hotkeyMsg && <span className="set-tip">{hotkeyMsg}</span>}
+                </div>
+
+                <div className="set-row">
+                  <span className="set-label">{t("interaction.desktop")}</span>
+                  <label className="switch-row">
+                    <input
+                      type="checkbox"
+                      className="switch-input"
+                      checked={!iconsVisible}
+                      onChange={toggleIcons}
+                    />
+                    <span className="switch" aria-hidden="true" />
+                    <span className="switch-text">{t("interaction.hideIcons")}</span>
+                  </label>
+                  <label className="switch-row">
+                    <input
+                      type="checkbox"
+                      className="switch-input"
+                      checked={taskbar}
+                      onChange={(e) => setTaskbar(e.target.checked)}
+                    />
+                    <span className="switch" aria-hidden="true" />
+                    <span className="switch-text">{t("interaction.taskbar")}</span>
+                  </label>
+                </div>
+
+                <div className="set-row">
+                  <span className="set-label">{t("interaction.capsule")}</span>
+                  <div className="set-pills">
+                    {CAPSULES.map((c) => (
+                      <button
+                        key={c.key}
+                        className={capsuleMode === c.key ? "sort on" : "sort"}
+                        onClick={() => pickCapsule(c.key)}
+                      >
+                        {t(c.label)}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="set-tip">{t("interaction.capsule.desc")}</span>
+                </div>
+              </>
+            )}
+
+            {tab === "about" && (
+              <>
+                <div className="set-row">
+                  <span className="set-label">{t("about.version")}</span>
+                  <span className="about-value">DeskTidy v{APP_VERSION}</span>
+                </div>
+                <span className="set-tip">{t("about.tagline")}</span>
+                <div className="set-row">
+                  <span className="set-label">{t("about.repo")}</span>
+                  <span className="about-value about-url">{REPO_URL}</span>
+                  <div>
+                    <button
+                      className="sort"
+                      onClick={() => invoke("open_external", { url: REPO_URL }).catch(() => {})}
+                    >
+                      {t("about.repoOpen")}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : (
@@ -611,14 +778,14 @@ export default function App() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKeyDown}
-              placeholder="搜索"
+              placeholder={t("search.placeholder")}
               spellCheck={false}
               autoFocus
             />
             {query && (
               <button
                 className="search-clear"
-                title="清空"
+                title={t("search.clear")}
                 onClick={() => {
                   setQuery("");
                   inputRef.current?.focus();
@@ -634,18 +801,18 @@ export default function App() {
               <button
                 key={s.key}
                 className={sort === s.key ? "sort on" : "sort"}
-                title={s.title}
+                title={t(s.tip)}
                 onClick={() => setSort(s.key)}
               >
-                {s.label}
+                {t(s.label)}
               </button>
             ))}
             <span className="count">
               {sort === "recent"
-                ? `${shown.length} / ${recentCount}`
+                ? t("count.recent", { shown: shown.length, recent: recentCount })
                 : query.trim()
-                ? `${shown.length} / ${items.length}`
-                : `${items.length} 项`}
+                ? t("count.recent", { shown: shown.length, recent: items.length })
+                : t("count.items", { n: items.length })}
             </span>
           </div>
 
@@ -658,14 +825,14 @@ export default function App() {
             }}
           >
             {loading ? (
-              <div className="empty">正在读取桌面…</div>
+              <div className="empty">{t("empty.loading")}</div>
             ) : items.length === 0 ? (
-              <div className="empty">桌面上没有项目</div>
+              <div className="empty">{t("empty.noItems")}</div>
             ) : sort === "recent" && recentCount === 0 ? (
-              <div className="empty">本次运行还没打开过任何程序</div>
+              <div className="empty">{t("empty.recent")}</div>
             ) : shown.length === 0 ? (
               <div className="empty">
-                {query.trim() ? `没找到「${query.trim()}」` : "暂无内容"}
+                {query.trim() ? t("empty.noMatch", { q: query.trim() }) : t("empty.none")}
               </div>
             ) : (
               <ul className="grid">
@@ -713,8 +880,8 @@ export default function App() {
                           setCtxMenu({ x: e.clientX, y: e.clientY, item: it });
                         }}
                         title={
-                          (aliases[it.path] ? `原名：${it.name}\n` : "") +
-                          `已打开 ${it.count} 次\n右键：重命名 / 打开位置 / 删除`
+                          (aliases[it.path] ? `${t("tile.origName", { name: it.name })}\n` : "") +
+                          `${t("tile.opened", { n: it.count })}\n${t("tile.ctxHint")}`
                         }
                       >
                         <span className="ico">
@@ -758,25 +925,25 @@ export default function App() {
           >
             {ctxMenu.item ? (
               <>
-                <button className="ctx-item" onClick={() => { const it = ctxMenu.item!; setCtxMenu(null); openItem(it); }}>打开</button>
-                <button className="ctx-item" onClick={() => { const it = ctxMenu.item!; startRename(it); }}>重命名 <span className="ctx-key">F2</span></button>
-                <button className="ctx-item" onClick={() => { const it = ctxMenu.item!; setCtxMenu(null); invoke("reveal_path", { path: it.path }).catch((e) => showToast(String(e))); }}>打开所在位置</button>
+                <button className="ctx-item" onClick={() => { const it = ctxMenu.item!; setCtxMenu(null); openItem(it); }}>{t("ctx.open")}</button>
+                <button className="ctx-item" onClick={() => { const it = ctxMenu.item!; startRename(it); }}>{t("ctx.rename")} <span className="ctx-key">F2</span></button>
+                <button className="ctx-item" onClick={() => { const it = ctxMenu.item!; setCtxMenu(null); invoke("reveal_path", { path: it.path }).catch((e) => showToast(String(e))); }}>{t("ctx.reveal")}</button>
                 <div className="ctx-sep" />
-                <button className="ctx-item danger" onClick={() => { const it = ctxMenu.item!; setCtxMenu(null); setPendingDelete(it); }}>删除到回收站</button>
+                <button className="ctx-item danger" onClick={() => { const it = ctxMenu.item!; setCtxMenu(null); setPendingDelete(it); }}>{t("ctx.delete")}</button>
               </>
             ) : (
               <>
-                <div className="ctx-title">新建</div>
-                <button className="ctx-item" onClick={() => createNew("folder")}>文件夹</button>
-                <button className="ctx-item" onClick={() => createNew("txt")}>文本文档</button>
-                <button className="ctx-item" onClick={() => createNew("docx")}>Word 文档</button>
-                <button className="ctx-item" onClick={() => createNew("xlsx")}>Excel 工作表</button>
+                <div className="ctx-title">{t("ctx.new")}</div>
+                <button className="ctx-item" onClick={() => createNew("folder")}>{t("ctx.folder")}</button>
+                <button className="ctx-item" onClick={() => createNew("txt")}>{t("ctx.txt")}</button>
+                <button className="ctx-item" onClick={() => createNew("docx")}>{t("ctx.docx")}</button>
+                <button className="ctx-item" onClick={() => createNew("xlsx")}>{t("ctx.xlsx")}</button>
                 <div className="ctx-sep" />
-                <button className="ctx-item" onClick={() => { setCtxMenu(null); refresh(); }}>刷新</button>
+                <button className="ctx-item" onClick={() => { setCtxMenu(null); refresh(); }}>{t("ctx.refresh")}</button>
                 <button className="ctx-item" onClick={() => { setCtxMenu(null); toggleIcons(); }}>
-                  {iconsVisible ? "隐藏桌面图标" : "恢复桌面图标"}
+                  {iconsVisible ? t("ctx.hideIcons") : t("ctx.showIcons")}
                 </button>
-                <button className="ctx-item" onClick={() => { setCtxMenu(null); setSettingsOpen(true); }}>设置…</button>
+                <button className="ctx-item" onClick={() => { setCtxMenu(null); setSettingsOpen(true); }}>{t("ctx.settings")}</button>
               </>
             )}
           </div>
@@ -787,11 +954,11 @@ export default function App() {
       {pendingDelete && (
         <div className="modal-backdrop">
           <div className="modal">
-            <div className="modal-title">删除到回收站？</div>
-            <div className="modal-body">「{displayName(pendingDelete)}」会被移到回收站，可以再恢复。</div>
+            <div className="modal-title">{t("confirm.title")}</div>
+            <div className="modal-body">{t("confirm.body", { name: displayName(pendingDelete) })}</div>
             <div className="modal-actions">
-              <button className="sort" onClick={() => setPendingDelete(null)}>取消</button>
-              <button className="sort danger" onClick={doDelete}>删除</button>
+              <button className="sort" onClick={() => setPendingDelete(null)}>{t("confirm.cancel")}</button>
+              <button className="sort danger" onClick={doDelete}>{t("confirm.delete")}</button>
             </div>
           </div>
         </div>
@@ -801,15 +968,15 @@ export default function App() {
       {guide !== null && (
         <div className="modal-backdrop">
           <div className="modal guide">
-            <div className="guide-step">{guide + 1} / {GUIDE.length}</div>
-            <div className="modal-title">{GUIDE[guide].title}</div>
-            <div className="modal-body">{GUIDE[guide].body}</div>
+            <div className="guide-step">{guide + 1} / {GUIDE_KEYS.length}</div>
+            <div className="modal-title">{t(GUIDE_KEYS[guide][0])}</div>
+            <div className="modal-body">{t(GUIDE_KEYS[guide][1])}</div>
             <div className="modal-actions">
-              <button className="sort" onClick={finishGuide}>跳过</button>
-              {guide < GUIDE.length - 1 ? (
-                <button className="sort on" onClick={() => setGuide(guide + 1)}>下一步</button>
+              <button className="sort" onClick={finishGuide}>{t("guide.skip")}</button>
+              {guide < GUIDE_KEYS.length - 1 ? (
+                <button className="sort on" onClick={() => setGuide(guide + 1)}>{t("guide.next")}</button>
               ) : (
-                <button className="sort on" onClick={finishGuide}>开始使用</button>
+                <button className="sort on" onClick={finishGuide}>{t("guide.start")}</button>
               )}
             </div>
           </div>

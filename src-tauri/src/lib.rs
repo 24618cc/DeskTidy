@@ -5,7 +5,7 @@ mod usage;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -133,6 +133,40 @@ fn place_default(window: &WebviewWindow) {
         );
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
+}
+
+static CAPSULE_FULL: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+/// 胶囊模式：收起成小胶囊 / 恢复成展开尺寸
+#[tauri::command]
+fn set_capsule_size(window: WebviewWindow, capsule: bool) -> Result<(), String> {
+    if capsule {
+        if let Ok(sz) = window.outer_size() {
+            if sz.width > 0 && sz.height > 0 {
+                *CAPSULE_FULL.lock().unwrap() = Some((sz.width, sz.height));
+            }
+        }
+        let scale = window.scale_factor().unwrap_or(1.0);
+        window
+            .set_size(tauri::PhysicalSize::new((168.0 * scale) as u32, (40.0 * scale) as u32))
+            .map_err(|e| e.to_string())?;
+    } else {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let (w, h) = CAPSULE_FULL
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or(((380.0 * scale) as u32, (600.0 * scale) as u32));
+        window
+            .set_size(tauri::PhysicalSize::new(w, h))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    desktop::open_path(&url)
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -338,10 +372,17 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // 关闭按钮 = 收进托盘，不退出
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    // 关闭按钮 = 收进托盘，不退出
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                tauri::WindowEvent::Focused(_) => {
+                    // 焦点切换时通知前端短暂铺不透明底（减少材质窗口激活时的闪动）
+                    let _ = window.app_handle().emit("window-focus-changed", ());
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -360,7 +401,9 @@ pub fn run() {
             recycle_path,
             rename_path,
             set_taskbar,
-            get_os_build
+            get_os_build,
+            set_capsule_size,
+            open_external
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
