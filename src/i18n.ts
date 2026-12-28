@@ -46,15 +46,9 @@ const zh = {
   "general.language.desc": "切换界面的显示语言",
   "general.guide": "重新查看新手指引",
   // 个性化
-  "appearance.material": "材质",
-  "appearance.material.micaOff": "材质（此系统不支持云母）",
   "appearance.theme": "颜色主题",
   "appearance.display": "显示",
   "appearance.badge": "显示打开次数角标",
-  "mat.mica": "云母 Mica",
-  "mat.acrylic": "亚克力 Acrylic",
-  "mat.blur": "模糊 Blur",
-  "mat.none": "无（纯色）",
   "theme.dark": "深色",
   "theme.light": "浅色",
   "theme.system": "跟随系统",
@@ -115,7 +109,7 @@ const zh = {
   "guide.2.title": "右键菜单",
   "guide.2.body": "右键图标：重命名（也可以鼠标悬停后按 F2）、打开所在位置、删除到回收站。右键空白处：新建文件夹、文本文档、Word 文档、Excel 表格。",
   "guide.3.title": "置顶与设置",
-  "guide.3.body": "右上角 📌 可以把面板钉在最上层；⚙ 设置里能改名称、语言、材质、颜色主题、任务栏显示、隐藏桌面图标、全局快捷键、胶囊模式。这个指引以后可在设置里重新查看。",
+  "guide.3.body": "右上角 📌 可以把面板钉在最上层；⚙ 设置里能改名称、语言、颜色主题、任务栏显示、隐藏桌面图标、全局快捷键、胶囊模式。这个指引以后可在设置里重新查看。",
 };
 
 type Key = keyof typeof zh;
@@ -157,15 +151,9 @@ const en: Record<Key, string> = {
   "general.language": "Language",
   "general.language.desc": "Change the interface language",
   "general.guide": "Replay onboarding",
-  "appearance.material": "Material",
-  "appearance.material.micaOff": "Material (Mica unsupported)",
   "appearance.theme": "Color theme",
   "appearance.display": "Display",
   "appearance.badge": "Show launch count badges",
-  "mat.mica": "Mica",
-  "mat.acrylic": "Acrylic",
-  "mat.blur": "Blur",
-  "mat.none": "None (solid)",
   "theme.dark": "Dark",
   "theme.light": "Light",
   "theme.system": "System",
@@ -221,7 +209,7 @@ const en: Record<Key, string> = {
   "guide.2.title": "Right-click menu",
   "guide.2.body": "Right-click an icon: rename (or hover and press F2), show in folder, delete to Recycle Bin. Right-click empty space: new folder, text document, Word document, Excel sheet.",
   "guide.3.title": "Pin & settings",
-  "guide.3.body": "📌 pins the panel on top; ⚙ opens settings for name, language, material, theme, taskbar, hiding desktop icons, global hotkey and capsule mode. You can replay this guide from settings.",
+  "guide.3.body": "📌 pins the panel on top; ⚙ opens settings for name, language, theme, taskbar, hiding desktop icons, global hotkey and capsule mode. You can replay this guide from settings.",
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { zh, en };

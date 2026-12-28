@@ -1,6 +1,6 @@
 [package]
 name = "desk-tidy"
-version = "0.5.1"
+version = "0.6.0"
 description = "DeskTidy - 桌面收纳面板（原型）"
 authors = ["xiaodi"]
 edition = "2021"
@@ -20,7 +20,6 @@ winreg = "0.56"
 png = "0.18"
 base64 = "0.23"
 crc32fast = "1"
-window-vibrancy = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

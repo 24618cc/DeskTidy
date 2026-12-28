@@ -6,11 +6,10 @@ import type { DesktopItem } from "./types";
 import { makeT, type Lang } from "./i18n";
 
 const win = getCurrentWindow();
-const APP_VERSION = "0.5.1";
+const APP_VERSION = "0.6.0";
 const REPO_URL = "https://github.com/24618cc/DeskTidy";
 
 type SortKey = "freq" | "az" | "za" | "recent";
-type Material = "none" | "blur" | "acrylic" | "mica";
 type Theme = "dark" | "light" | "system";
 type SettingsTab = "general" | "appearance" | "interaction" | "about";
 type CapsuleMode = "off" | "hover" | "click";
@@ -20,13 +19,6 @@ const SORTS: { key: SortKey; label: "sort.freq" | "sort.az" | "sort.za" | "sort.
   { key: "az", label: "sort.az", tip: "sort.az.tip" },
   { key: "za", label: "sort.za", tip: "sort.za.tip" },
   { key: "recent", label: "sort.recent", tip: "sort.recent.tip" },
-];
-
-const MATERIALS: { key: Material; label: "mat.mica" | "mat.acrylic" | "mat.blur" | "mat.none" }[] = [
-  { key: "mica", label: "mat.mica" },
-  { key: "acrylic", label: "mat.acrylic" },
-  { key: "blur", label: "mat.blur" },
-  { key: "none", label: "mat.none" },
 ];
 
 const THEMES: { key: Theme; label: "theme.dark" | "theme.light" | "theme.system" }[] = [
@@ -101,7 +93,6 @@ export default function App() {
   const [sort, setSort] = useState<SortKey>("freq");
   const [lang, setLang] = useState<Lang>(() => load<string>("dt.lang", "zh") as Lang);
   const [appName, setAppName] = useState<string>(() => load<string>("dt.name", "DeskTidy"));
-  const [material, setMaterial] = useState<Material>(() => load<Material>("dt.material", "acrylic"));
   const [theme, setTheme] = useState<Theme>(() => load<Theme>("dt.theme", "dark"));
   const [showBadge, setShowBadge] = useState(() => load<string>("dt.badge", "0") === "1");
   const [taskbar, setTaskbar] = useState(() => load<string>("dt.taskbar", "0") === "1");
@@ -125,11 +116,9 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: DesktopItem | null } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DesktopItem | null>(null);
   const [guide, setGuide] = useState<number | null>(null);
-  const [osBuild, setOsBuild] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const itemsRef = useRef<DesktopItem[]>([]);
-  const maskRef = useRef(false);
   const capDown = useRef<{ x: number; y: number } | null>(null);
   const capMoved = useRef(false);
   const refreshTimer = useRef<number | null>(null);
@@ -141,9 +130,7 @@ export default function App() {
 
   itemsRef.current = items;
   const dark = theme === "system" ? systemDark : theme === "dark";
-  const micaOk = osBuild === null || osBuild >= 22000;
   const capsuleCollapsed = capsuleMode !== "off" && !capsuleExpanded;
-  maskRef.current = !dark && material !== "none";
   const t = makeT(lang);
 
   const showToast = useCallback((msg: string) => {
@@ -176,7 +163,6 @@ export default function App() {
         setHotkeyActive(active);
       })
       .catch(() => {});
-    invoke<number>("get_os_build").then(setOsBuild).catch(() => {});
     if (!localStorage.getItem("dt.guideDone")) setGuide(0);
 
     const un1 = listen("usage-changed", () => {
@@ -197,17 +183,6 @@ export default function App() {
         return next;
       });
     });
-    // 只有「拖动窗口 / 拖动改变大小」时才临时铺不透明底（避免浅色/深色材质在重绘瞬间闪壁纸）
-    // 普通点击不再触发，否则深色 + 亚克力等材质每次点空白都会闪一下纯色
-    let opaqueTimer: number | undefined;
-    const opaqueFor = (ms: number) => {
-      if (!maskRef.current) return; // 只有浅色 + 云母/亚克力/模糊 才需要，深色/纯色铺底反而会变颜色
-      document.documentElement.classList.add("opaque");
-      window.clearTimeout(opaqueTimer);
-      opaqueTimer = window.setTimeout(() => document.documentElement.classList.remove("opaque"), ms);
-    };
-    // 只在「缩放窗口」时铺底；拖动移动窗口不铺底（否则按住左键拖动时整块颜色会变）
-    const un4 = win.onResized(() => opaqueFor(220));
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onScheme = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     mq?.addEventListener("change", onScheme);
@@ -216,7 +191,6 @@ export default function App() {
       un1.then((f) => f());
       un2.then((f) => f());
       un3.then((f) => f());
-      un4.then((f) => f());
     };
   }, [refresh]);
 
@@ -231,9 +205,8 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem("dt.theme", theme);
-    localStorage.setItem("dt.material", material);
-    invoke("set_appearance", { material, dark }).catch(() => {});
-  }, [material, theme, dark]);
+    invoke("set_appearance", { dark }).catch(() => {});
+  }, [theme, dark]);
 
   useEffect(() => {
     localStorage.setItem("dt.aliases", JSON.stringify(aliases));
@@ -254,6 +227,17 @@ export default function App() {
     document.documentElement.classList.toggle("capsule", capsuleCollapsed);
     invoke("set_capsule_size", { capsule: capsuleCollapsed }).catch(() => {});
   }, [capsuleMode, capsuleCollapsed]);
+
+  // 点击展开模式：点击面板外面（窗口失去焦点）就自动收回胶囊
+  useEffect(() => {
+    if (capsuleMode !== "click") return;
+    const un = win.onFocusChanged(({ payload: focused }) => {
+      if (!focused) setCapsuleExpanded(false);
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [capsuleMode]);
 
   // 快捷键录制
   useEffect(() => {
@@ -515,7 +499,7 @@ export default function App() {
 
   if (error) {
     return (
-      <div className={`panel ${dark ? "theme-dark" : "theme-light"} mat-${material}`}>
+      <div className={`panel ${dark ? "theme-dark" : "theme-light"} `}>
         <div className="body">
           <div className="error">{t("error.prefix")}{error}</div>
         </div>
@@ -525,7 +509,7 @@ export default function App() {
 
   return (
     <div
-      className={`panel ${dark ? "theme-dark" : "theme-light"} mat-${material}`}
+      className={`panel ${dark ? "theme-dark" : "theme-light"} `}
       onMouseEnter={onPanelEnter}
       onMouseLeave={onPanelLeave}
     >
@@ -647,22 +631,6 @@ export default function App() {
 
             {tab === "appearance" && (
               <>
-                <div className="set-row">
-                  <span className="set-label">
-                    {micaOk ? t("appearance.material") : t("appearance.material.micaOff")}
-                  </span>
-                  <div className="set-pills">
-                    {MATERIALS.filter((m) => m.key !== "mica" || micaOk).map((m) => (
-                      <button
-                        key={m.key}
-                        className={material === m.key ? "sort on" : "sort"}
-                        onClick={() => setMaterial(m.key)}
-                      >
-                        {t(m.label)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
                 <div className="set-row">
                   <span className="set-label">{t("appearance.theme")}</span>
                   <div className="set-pills">

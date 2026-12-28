@@ -52,12 +52,11 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-/// 设置面板外观：圆角 + 深浅色 + 材质（none / blur / acrylic / mica）
+/// 设置面板外观：DWM 圆角 + 深浅色（材质功能已移除，面板固定纯色）
 #[tauri::command]
-fn set_appearance(window: WebviewWindow, material: String, dark: bool) {
+fn set_appearance(window: WebviewWindow, dark: bool) {
     #[cfg(target_os = "windows")]
     {
-        // 用 DWM 自己画圆角，避免透明窗口在 CSS 圆角外露出一圈方形背景
         if let Ok(hwnd) = window.hwnd() {
             use windows::Win32::Graphics::Dwm::{
                 DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -78,29 +77,6 @@ fn set_appearance(window: WebviewWindow, material: String, dark: bool) {
                     &mode as *const _ as *const _,
                     std::mem::size_of::<i32>() as u32,
                 );
-            }
-        }
-
-        let tint: Option<window_vibrancy::Color> = if dark {
-            Some((18, 20, 26, 160))
-        } else {
-            Some((245, 247, 250, 160))
-        };
-        match material.as_str() {
-            "mica" => {
-                let _ = window_vibrancy::clear_acrylic(&window);
-                let _ = window_vibrancy::apply_mica(&window, Some(dark));
-            }
-            "acrylic" => {
-                let _ = window_vibrancy::apply_acrylic(&window, tint);
-            }
-            "blur" => {
-                let _ = window_vibrancy::apply_blur(&window, tint);
-            }
-            _ => {
-                let _ = window_vibrancy::clear_acrylic(&window);
-                let _ = window_vibrancy::clear_mica(&window);
-                let _ = window_vibrancy::clear_blur(&window);
             }
         }
     }
@@ -280,11 +256,6 @@ pub fn run() {
             let _ = window.set_resizable(true);
             place_default(&window);
 
-            // 亚克力背景（Win11 走 DWM backdrop）
-            #[cfg(target_os = "windows")]
-            {
-                let _ = window_vibrancy::apply_acrylic(&window, Some((18, 20, 26, 180)));
-            }
 
             let data_dir = app
                 .path()

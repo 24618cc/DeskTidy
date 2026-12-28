@@ -29,11 +29,6 @@
   --scroll: rgba(0, 0, 0, 0.18);
 }
 
-/* 材质 → 面板底色透明度（真正的云母/亚克力/模糊由 DWM 在窗口层画，CSS 只盖一层淡色保持可读） */
-.mat-none { --panel-a: 0.98; }
-.mat-blur { --panel-a: 0.30; }
-.mat-acrylic { --panel-a: 0.34; }
-.mat-mica { --panel-a: 0.40; }
 
 * { box-sizing: border-box; }
 
@@ -57,14 +52,11 @@ body {
   border-radius: 8px;
   overflow: hidden;
   color: var(--text);
-  background: rgba(var(--panel-rgb), var(--panel-a));
+  background: var(--solid-bg);
   border: 1px solid var(--line);
 }
 
 /* 拖动/缩放期间临时用不透明底色，避免半透明材质闪出壁纸 */
-html.opaque .panel {
-  background: var(--solid-bg);
-}
 
 .head {
   display: flex;
