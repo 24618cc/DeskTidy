@@ -9,6 +9,7 @@ const zh = {
   "title.settings": "设置",
   "title.refresh": "刷新",
   "title.hide": "收起",
+  "title.capsuleCollapse": "收起为胶囊",
   // 搜索
   "search.placeholder": "搜索",
   "search.clear": "清空",
@@ -126,6 +127,7 @@ const en: Record<Key, string> = {
   "title.settings": "Settings",
   "title.refresh": "Refresh",
   "title.hide": "Hide",
+  "title.capsuleCollapse": "Collapse to capsule",
   "search.placeholder": "Search",
   "search.clear": "Clear",
   "sort.freq": "Freq",

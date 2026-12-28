@@ -6,7 +6,7 @@ import type { DesktopItem } from "./types";
 import { makeT, type Lang } from "./i18n";
 
 const win = getCurrentWindow();
-const APP_VERSION = "0.5.0";
+const APP_VERSION = "0.5.1";
 const REPO_URL = "https://github.com/24618cc/DeskTidy";
 
 type SortKey = "freq" | "az" | "za" | "recent";
@@ -129,6 +129,9 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const itemsRef = useRef<DesktopItem[]>([]);
+  const maskRef = useRef(false);
+  const capDown = useRef<{ x: number; y: number } | null>(null);
+  const capMoved = useRef(false);
   const refreshTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -140,6 +143,7 @@ export default function App() {
   const dark = theme === "system" ? systemDark : theme === "dark";
   const micaOk = osBuild === null || osBuild >= 22000;
   const capsuleCollapsed = capsuleMode !== "off" && !capsuleExpanded;
+  maskRef.current = !dark && material !== "none";
   const t = makeT(lang);
 
   const showToast = useCallback((msg: string) => {
@@ -197,12 +201,13 @@ export default function App() {
     // 普通点击不再触发，否则深色 + 亚克力等材质每次点空白都会闪一下纯色
     let opaqueTimer: number | undefined;
     const opaqueFor = (ms: number) => {
+      if (!maskRef.current) return; // 只有浅色 + 云母/亚克力/模糊 才需要，深色/纯色铺底反而会变颜色
       document.documentElement.classList.add("opaque");
       window.clearTimeout(opaqueTimer);
       opaqueTimer = window.setTimeout(() => document.documentElement.classList.remove("opaque"), ms);
     };
+    // 只在「缩放窗口」时铺底；拖动移动窗口不铺底（否则按住左键拖动时整块颜色会变）
     const un4 = win.onResized(() => opaqueFor(220));
-    const un5 = win.onMoved(() => opaqueFor(220));
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onScheme = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     mq?.addEventListener("change", onScheme);
@@ -212,7 +217,6 @@ export default function App() {
       un2.then((f) => f());
       un3.then((f) => f());
       un4.then((f) => f());
-      un5.then((f) => f());
     };
   }, [refresh]);
 
@@ -530,11 +534,22 @@ export default function App() {
         className="capsule-bar"
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
-          if (e.button === 0) win.startDragging().catch(() => {});
+          if (e.button !== 0) return;
+          capDown.current = { x: e.clientX, y: e.clientY };
+          capMoved.current = false;
         }}
+        onMouseMove={(e) => {
+          const d = capDown.current;
+          if (!d || capMoved.current) return;
+          if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) {
+            capMoved.current = true; // 超过 5px 才算拖动，避免吞掉点击
+            win.startDragging().catch(() => {});
+          }
+        }}
+        onMouseUp={() => { capDown.current = null; }}
         onClick={() => {
-          if (capsuleMode === "click") setCapsuleExpanded((v) => !v);
-          else if (capsuleMode === "hover") setCapsuleExpanded(true);
+          if (capMoved.current) { capMoved.current = false; return; }
+          setCapsuleExpanded(true);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -552,6 +567,11 @@ export default function App() {
           <span className="app-name">{appName || "DeskTidy"}</span>
         </div>
         <div className="tools">
+          {capsuleMode !== "off" && capsuleExpanded && (
+            <button title={t("title.capsuleCollapse")} onClick={() => setCapsuleExpanded(false)}>
+              ▭
+            </button>
+          )}
           <button
             title={pinned ? t("title.pinned") : t("title.unpinned")}
             className={pinned ? "pin active" : "pin"}
