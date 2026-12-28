@@ -1,6 +1,6 @@
 [package]
 name = "desk-tidy"
-version = "0.6.0"
+version = "0.6.1"
 description = "DeskTidy - 桌面收纳面板（原型）"
 authors = ["xiaodi"]
 edition = "2021"

@@ -6,7 +6,7 @@ import type { DesktopItem } from "./types";
 import { makeT, type Lang } from "./i18n";
 
 const win = getCurrentWindow();
-const APP_VERSION = "0.6.0";
+const APP_VERSION = "0.6.1";
 const REPO_URL = "https://github.com/24618cc/DeskTidy";
 
 type SortKey = "freq" | "az" | "za" | "recent";
@@ -121,6 +121,7 @@ export default function App() {
   const itemsRef = useRef<DesktopItem[]>([]);
   const capDown = useRef<{ x: number; y: number } | null>(null);
   const capMoved = useRef(false);
+  const lastExpandRef = useRef(0);
   const refreshTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -228,11 +229,16 @@ export default function App() {
     invoke("set_capsule_size", { capsule: capsuleCollapsed }).catch(() => {});
   }, [capsuleMode, capsuleCollapsed]);
 
+  // 展开时间戳：刚展开的 400ms 内忽略失焦（防止点击胶囊时焦点抖动把面板瞬间又收回）
+  useEffect(() => {
+    if (capsuleExpanded) lastExpandRef.current = Date.now();
+  }, [capsuleExpanded]);
+
   // 点击展开模式：点击面板外面（窗口失去焦点）就自动收回胶囊
   useEffect(() => {
     if (capsuleMode !== "click") return;
     const un = win.onFocusChanged(({ payload: focused }) => {
-      if (!focused) setCapsuleExpanded(false);
+      if (!focused && Date.now() - lastExpandRef.current > 400) setCapsuleExpanded(false);
     });
     return () => {
       un.then((f) => f());
@@ -525,8 +531,8 @@ export default function App() {
         onMouseMove={(e) => {
           const d = capDown.current;
           if (!d || capMoved.current) return;
-          if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) {
-            capMoved.current = true; // 超过 5px 才算拖动，避免吞掉点击
+          if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 9) {
+            capMoved.current = true; // 手抖 5~8px 仍算点击；超过 9px 才算拖动
             win.startDragging().catch(() => {});
           }
         }}
